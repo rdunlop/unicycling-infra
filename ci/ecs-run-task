@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run a one-off command in the web container of <APP_NAME>-<ENVIRONMENT> and fail unless it exits 0.
+#
+# Usage: ecs-run-task -- <command> [args...]
+#   ecs-run-task -- bundle exec rails db:migrate
+#
+# Registers a new web task definition revision with IMAGE_TAG first, so the
+# command runs the image being deployed. Runs in the web service's subnets and
+# security groups.
+#
+# Extra env: IMAGE_TAG (required), CONTAINER_NAME (default web).
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+require_env APP_NAME AWS_REGION AWS_ACCOUNT_ID ENVIRONMENT IMAGE_TAG
+
+CONTAINER_NAME="${CONTAINER_NAME:-web}"
+
+if [ "${1:-}" != "--" ] || [ $# -lt 2 ]; then
+  echo "usage: ecs-run-task -- <command> [args...]" >&2
+  exit 2
+fi
+shift
+
+IMAGE="$(ecr_repo_url):${IMAGE_TAG}"
+TD_ARN="$(register_revision web "$CONTAINER_NAME" "$IMAGE")"
+echo "Registered ${TD_ARN}"
+
+NET="$(service_network_config)"
+SUBNETS="$(echo "$NET" | jq -r '.subnets | join(",")')"
+SECURITY_GROUPS="$(echo "$NET" | jq -r '.securityGroups | join(",")')"
+
+OVERRIDES="$(jq -n --arg name "$CONTAINER_NAME" \
+  '{containerOverrides: [{name: $name, command: $ARGS.positional}]}' --args "$@")"
+
+TASK_ARN="$(aws ecs run-task \
+  --cluster "$(cluster_name)" \
+  --task-definition "$TD_ARN" \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS}],securityGroups=[${SECURITY_GROUPS}],assignPublicIp=ENABLED}" \
+  --overrides "$OVERRIDES" \
+  --query 'tasks[0].taskArn' --output text)"
+echo "Started ${TASK_ARN}"
+
+aws ecs wait tasks-stopped --cluster "$(cluster_name)" --tasks "$TASK_ARN"
+
+EXIT_CODE="$(aws ecs describe-tasks \
+  --cluster "$(cluster_name)" --tasks "$TASK_ARN" \
+  --query "tasks[0].containers[?name=='${CONTAINER_NAME}'].exitCode | [0]" --output text)"
+echo "Task exited with code: ${EXIT_CODE}"
+
+if [ "$EXIT_CODE" != "0" ]; then
+  echo "error: one-off task failed: $*" >&2
+  exit 1
+fi
