@@ -108,3 +108,13 @@ module "ecs_app" {
     },
   ]
 }
+
+module "ci_oidc" {
+  source = "../../modules/ci-oidc"
+
+  app_name            = "unicycling-registration"
+  aws_region          = "us-west-2"
+  ecr_repository_arn  = var.ecr_repository_arn
+  circleci_org_id     = var.circleci_org_id
+  circleci_project_id = var.circleci_project_id
+}

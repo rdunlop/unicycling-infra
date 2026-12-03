@@ -9,6 +9,10 @@ Terraform root.
   EC2 target groups. The ECS weight (`ecs_traffic_weight`) splits traffic during cutover.
 - `modules/ecs-app`: ECS cluster, web and sidekiq task definitions and services, IAM roles, security groups, log groups,
   and EventBridge scheduled tasks. Sidecars, extra environment variables, secrets, and scheduled commands are inputs.
+- `modules/ci-oidc`: IAM OIDC provider for CircleCI and three roles per app: `<app>-ci-push` (ECR push, assumable
+  from the staging branch), `<app>-ci-staging` (ECS deploy to `<app>-staging-*`, from the staging branch) and
+  `<app>-ci-prod` (ECS deploy to `<app>-prod-*`, from release tags only, cannot upload image layers). Replaces the
+  long-lived `circleci-<app>` IAM users.
 
 Each app keeps what is specific to it (for example, IAM policy for its IAM user) in its own root.
 

@@ -64,3 +64,15 @@ variable "image_tag" {
 variable "rails_env" {
   type = string
 }
+
+variable "ecr_repository_arn" {
+  type = string
+}
+
+variable "circleci_org_id" {
+  type = string
+}
+
+variable "circleci_project_id" {
+  type = string
+}
