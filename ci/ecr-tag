@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Add a tag to an existing ECR image, pointing at the same manifest.
+#
+# Usage: ecr-tag <source-tag> <new-tag>
+#   ecr-tag 3f2a9c1 staging-3f2a9c1
+#
+# Idempotent: if <new-tag> already exists on the same image, exits 0.
+# If it exists on a different image, exits 1. Tags are never moved.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+require_env APP_NAME AWS_REGION AWS_ACCOUNT_ID ENVIRONMENT
+
+if [ $# -ne 2 ]; then
+  echo "usage: ecr-tag <source-tag> <new-tag>" >&2
+  exit 2
+fi
+SOURCE_TAG="$1"
+NEW_TAG="$2"
+
+SOURCE_DIGEST="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+  --image-ids imageTag="$SOURCE_TAG" \
+  --query 'imageDetails[0].imageDigest' --output text)"
+
+EXISTING_DIGEST="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+  --image-ids imageTag="$NEW_TAG" \
+  --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)"
+
+if [ -n "$EXISTING_DIGEST" ] && [ "$EXISTING_DIGEST" != "None" ]; then
+  if [ "$EXISTING_DIGEST" = "$SOURCE_DIGEST" ]; then
+    echo "${NEW_TAG} already points at ${SOURCE_TAG}"
+    exit 0
+  fi
+  echo "error: ${NEW_TAG} already exists on a different image; refusing to move it" >&2
+  exit 1
+fi
+
+MANIFEST="$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+  --image-ids imageTag="$SOURCE_TAG" \
+  --query 'images[0].imageManifest' --output text)"
+
+aws ecr put-image --repository-name "$ECR_REPOSITORY" \
+  --image-tag "$NEW_TAG" --image-manifest "$MANIFEST" >/dev/null
+echo "Tagged ${SOURCE_TAG} as ${NEW_TAG}"

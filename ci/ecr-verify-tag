@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Check that an image tag exists in ECR. Exits 0 if it does, 1 if not.
+#
+# Usage: ecr-verify-tag <tag>
+#   ecr-verify-tag staging-3f2a9c1
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+require_env APP_NAME AWS_REGION AWS_ACCOUNT_ID ENVIRONMENT
+
+if [ $# -ne 1 ]; then
+  echo "usage: ecr-verify-tag <tag>" >&2
+  exit 2
+fi
+
+if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+  --image-ids imageTag="$1" >/dev/null 2>&1; then
+  echo "found ${ECR_REPOSITORY}:$1"
+else
+  echo "error: ${ECR_REPOSITORY}:$1 not found in ECR" >&2
+  exit 1
+fi

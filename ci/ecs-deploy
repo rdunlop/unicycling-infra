@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Deploy IMAGE_TAG to the web (and optionally sidekiq) service of <APP_NAME>-<ENVIRONMENT>,
+# wait for the services to stabilise, then tag the image <ENVIRONMENT>-<IMAGE_TAG> in ECR.
+#
+# Usage: ecs-deploy
+#
+# Migrations are not run here. Run ecs-run-task for db:migrate first.
+#
+# Extra env: IMAGE_TAG (required), SIDEKIQ_ENABLED (default true),
+#            WEB_CONTAINER (default web), SIDEKIQ_CONTAINER (default sidekiq).
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+require_env APP_NAME AWS_REGION AWS_ACCOUNT_ID ENVIRONMENT IMAGE_TAG
+
+SIDEKIQ_ENABLED="${SIDEKIQ_ENABLED:-true}"
+WEB_CONTAINER="${WEB_CONTAINER:-web}"
+SIDEKIQ_CONTAINER="${SIDEKIQ_CONTAINER:-sidekiq}"
+IMAGE="$(ecr_repo_url):${IMAGE_TAG}"
+
+WEB_TD_ARN="$(register_revision web "$WEB_CONTAINER" "$IMAGE")"
+echo "Web task definition: ${WEB_TD_ARN}"
+aws ecs update-service \
+  --cluster "$(cluster_name)" --service "$(service_name web)" \
+  --task-definition "$WEB_TD_ARN" --force-new-deployment \
+  --query 'service.serviceName' --output text
+
+SERVICES=("$(service_name web)")
+
+if [ "$SIDEKIQ_ENABLED" = "true" ]; then
+  SIDEKIQ_TD_ARN="$(register_revision sidekiq "$SIDEKIQ_CONTAINER" "$IMAGE")"
+  echo "Sidekiq task definition: ${SIDEKIQ_TD_ARN}"
+  aws ecs update-service \
+    --cluster "$(cluster_name)" --service "$(service_name sidekiq)" \
+    --task-definition "$SIDEKIQ_TD_ARN" --force-new-deployment \
+    --query 'service.serviceName' --output text
+  SERVICES+=("$(service_name sidekiq)")
+fi
+
+echo "Waiting for services to stabilise: ${SERVICES[*]}"
+aws ecs wait services-stable --cluster "$(cluster_name)" --services "${SERVICES[@]}"
+
+"$(dirname "$0")/ecr-tag" "$IMAGE_TAG" "${ENVIRONMENT}-${IMAGE_TAG}"
+echo "Deploy complete."

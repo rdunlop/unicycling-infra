@@ -49,6 +49,40 @@ terraform -chdir=examples/registration validate
 terraform fmt -check -recursive
 ```
 
+## CI scripts
+
+`ci/` holds the shell scripts that CircleCI runs for ECS deploys. Apps clone this repo at a pinned tag or commit and
+call the scripts from their own `.circleci/config.yml`.
+
+| Script | What it does |
+|---|---|
+| `ecs-run-task -- <command>` | Runs a one-off command (for example `bundle exec rails db:migrate`) on the web image, in the web service's subnets and security group. Fails unless the command exits 0. |
+| `ecs-deploy` | Registers web and sidekiq revisions with the new image, updates the services, waits for them to stabilise, then tags the image `<ENVIRONMENT>-<IMAGE_TAG>`. Does not run migrations. |
+| `ecr-tag <source-tag> <new-tag>` | Adds a tag to an existing image. Safe to re-run. Refuses to move a tag that points at a different image. |
+| `ecr-verify-tag <tag>` | Exits 0 if the tag exists in ECR, 1 if it does not. |
+
+Environment:
+- Required by every script: `APP_NAME`, `AWS_REGION`, `AWS_ACCOUNT_ID`, `ENVIRONMENT` (`staging` or `prod`).
+- Required by `ecs-run-task` and `ecs-deploy`: `IMAGE_TAG`.
+- Optional: `ECR_REPOSITORY` (default `APP_NAME`), `CONTAINER_NAME` (`ecs-run-task`, default `web`), `WEB_CONTAINER`
+  (default `web`), `SIDEKIQ_CONTAINER` (default `sidekiq`), `SIDEKIQ_ENABLED` (`ecs-deploy`, default `true`).
+
+Subnets and security groups are read from the web service, so apps do not pass them.
+
+Exit codes: 0 on success, 1 on a failed task or a tag conflict, 2 on bad usage or a missing or invalid variable.
+
+The scripts run with the CI role's AWS credentials. Pin the version in the app's config to a release tag or a full
+commit SHA, not a branch:
+
+```yaml
+- run:
+    name: Fetch unicycling-infra CI scripts
+    command: git clone --quiet --depth 1 --branch v0.6.0 https://github.com/rdunlop/unicycling-infra.git ~/unicycling-infra
+- run:
+    name: Run db:migrate
+    command: ~/unicycling-infra/ci/ecs-run-task -- bundle exec rails db:migrate
+```
+
 ## Status
 
 v0.4.0 changes two things from v0.3.0. Both are optional, and the defaults keep the existing behaviour:
@@ -72,5 +106,5 @@ v0.2.0 changes two things from v0.1.0:
   and `environment` fields, and `hostPort` on the web port, which ECS fills in on its own. Without them, every plan
   shows a task-definition replacement.
 
-Continuing work (CI scripts, release hooks, `skip_destroy`, removing `ignore_changes` on task definitions) is planned
+Continuing work (release hooks, `skip_destroy`, removing `ignore_changes` on task definitions) is planned
 in later versions.
